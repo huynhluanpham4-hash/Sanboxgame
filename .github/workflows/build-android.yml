@@ -23,6 +23,8 @@ jobs:
       - name: Setup Android signing
         run: |
           mkdir -p ~/.config/godot
+          rm -f /root/debug.keystore
+
           keytool -genkeypair \
             -keystore /root/debug.keystore \
             -storepass android \
@@ -46,6 +48,13 @@ jobs:
           export/android/debug_keystore_pass = "android"
           EOF
 
+      - name: Check Godot environment
+        run: |
+          godot --version
+          ls -la ~/.local/share/godot/export_templates/
+          ls -la /usr/lib/android-sdk
+          java -version
+
       - name: Import Godot project
         run: |
           godot --headless --editor --path . --import
@@ -53,9 +62,15 @@ jobs:
       - name: Build ARM64 APK
         run: |
           mkdir -p build/android
+
           godot --headless --path . \
             --export-debug "Android" \
             build/android/RagdollEngine.apk
+
+      - name: Verify APK
+        run: |
+          test -f build/android/RagdollEngine.apk
+          ls -lh build/android/RagdollEngine.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
