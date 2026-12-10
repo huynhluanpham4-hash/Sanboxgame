@@ -4,11 +4,13 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     container:
       image: barichello/godot-ci:4.3
 
@@ -18,23 +20,44 @@ jobs:
         with:
           lfs: true
 
-      - name: Configure Android signing
+      - name: Setup Android signing
         run: |
-          keytool -genkeypair -v \
-            -keystore /tmp/debug.keystore \
+          mkdir -p ~/.config/godot
+          keytool -genkeypair \
+            -keystore /root/debug.keystore \
             -storepass android \
             -alias androiddebugkey \
             -keypass android \
-            -keyalg RSA -keysize 2048 -validity 10000 \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Import project and export ARM64 APK
+      - name: Configure Godot Android SDK
+        run: |
+          cat > ~/.config/godot/editor_settings-4.tres <<'EOF'
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "/usr/lib/jvm/java-17-openjdk-amd64"
+          export/android/android_sdk_path = "/usr/lib/android-sdk"
+          export/android/debug_keystore = "/root/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+
+      - name: Import Godot project
+        run: |
+          godot --headless --editor --path . --import
+
+      - name: Build ARM64 APK
         run: |
           mkdir -p build/android
-          godot --headless --editor --path . --import
-          godot --headless --path . --export-debug "Android" build/android/RagdollEngine.apk
+          godot --headless --path . \
+            --export-debug "Android" \
+            build/android/RagdollEngine.apk
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: RagdollEngine-APK
