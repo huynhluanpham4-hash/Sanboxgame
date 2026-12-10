@@ -7,6 +7,9 @@ on:
     branches:
       - main
 
+env:
+  GODOT_VERSION: 4.3
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,46 +23,37 @@ jobs:
         with:
           lfs: true
 
-      - name: Setup Android signing
+      - name: Setup Godot export templates
         run: |
-          mkdir -p ~/.config/godot
-          rm -f /root/debug.keystore
+          mkdir -p ~/.local/share/godot/export_templates
+          mkdir -p ~/.config
 
-          keytool -genkeypair \
-            -keystore /root/debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          cp -a /root/.config/godot ~/.config/
 
-      - name: Configure Godot Android SDK
+          cp -a \
+            /root/.local/share/godot/export_templates/4.3.stable \
+            ~/.local/share/godot/export_templates/
+
+      - name: Configure Android
         run: |
-          cat > ~/.config/godot/editor_settings-4.tres <<'EOF'
-          [gd_resource type="EditorSettings" format=3]
+          SETTINGS="$HOME/.config/godot/editor_settings-4.3.tres"
 
-          [resource]
-          export/android/java_sdk_path = "/usr/lib/jvm/java-17-openjdk-amd64"
-          export/android/android_sdk_path = "/usr/lib/android-sdk"
-          export/android/debug_keystore = "/root/debug.keystore"
-          export/android/debug_keystore_user = "androiddebugkey"
-          export/android/debug_keystore_pass = "android"
-          EOF
+          touch "$SETTINGS"
 
-      - name: Check Godot environment
+          echo 'export/android/java_sdk_path = "/usr/lib/jvm/java-17-openjdk-amd64"' >> "$SETTINGS"
+
+      - name: Check environment
         run: |
           godot --version
-          ls -la ~/.local/share/godot/export_templates/
-          ls -la /usr/lib/android-sdk
           java -version
+          ls ~/.local/share/godot/export_templates/4.3.stable
+          ls /usr/lib/android-sdk
 
-      - name: Import Godot project
+      - name: Import project
         run: |
           godot --headless --editor --path . --import
 
-      - name: Build ARM64 APK
+      - name: Build Android ARM64 APK
         run: |
           mkdir -p build/android
 
@@ -69,7 +63,7 @@ jobs:
 
       - name: Verify APK
         run: |
-          test -f build/android/RagdollEngine.apk
+          test -s build/android/RagdollEngine.apk
           ls -lh build/android/RagdollEngine.apk
 
       - name: Upload APK
