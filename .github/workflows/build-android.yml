@@ -1,100 +1,99 @@
-
 name: Build Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      big_audio:
+        description: "Sinh nhac WAV chat luong cao (~83MB) luc build"
+        type: boolean
+        default: false
   push:
-    branches:
-      - main
+    branches: [ main ]
+
+env:
+  GODOT_VERSION: "4.3"
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     container:
       image: barichello/godot-ci:4.3
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          lfs: true
+      - uses: actions/checkout@v4
 
-      - name: Extract complete game project
+      - name: Locate project (zip or loose files)
+        id: loc
         run: |
-          unzip -q GodotRagdoll.zip
-          test -f GodotRagdoll/project.godot
-          test -f GodotRagdoll/export_presets.cfg
+          if [ -f GodotRagdoll.zip ]; then
+            echo "Found GodotRagdoll.zip, extracting"
+            unzip -q -o GodotRagdoll.zip -d _unz
+            P=$(find _unz -name project.godot | head -1)
+          else
+            P=$(find . -name project.godot -not -path "./.godot/*" | head -1)
+          fi
+          if [ -z "$P" ]; then
+            echo "ERROR: project.godot not found. Repo contents:"
+            ls -la
+            exit 1
+          fi
+          DIR=$(dirname "$P")
+          echo "Project dir: $DIR"
+          ls "$DIR"
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Generate high-quality WAV music (optional)
+        if: ${{ github.event.inputs.big_audio == 'true' }}
+        working-directory: ${{ steps.loc.outputs.dir }}
+        run: |
+          apt-get update
+          apt-get install -y python3 python3-numpy python3-pil
+          python3 tools/generate_assets.py --hq
+          ls -la audio
 
       - name: Setup Godot export templates
         run: |
-          mkdir -p "$HOME/.config/godot"
-          mkdir -p "$HOME/.local/share/godot/export_templates"
+          mkdir -p ~/.local/share/godot/export_templates ~/.config
+          if [ -d /root/.config/godot ] && [ ! -d ~/.config/godot ]; then mv /root/.config/godot ~/.config/godot; fi
+          mkdir -p ~/.config/godot
+          if [ -d /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ] && [ ! -d ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable ]; then
+            mv /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          fi
+          ls ~/.local/share/godot/export_templates/
 
-          cp -a /root/.config/godot/. \
-            "$HOME/.config/godot/"
-
-          cp -a \
-            /root/.local/share/godot/export_templates/4.3.stable \
-            "$HOME/.local/share/godot/export_templates/"
-
-      - name: Setup Android signing
+      - name: Configure Android SDK, JDK and debug keystore
         run: |
-          rm -f /root/debug.keystore
+          SDK=""
+          for d in "$ANDROID_SDK_ROOT" "$ANDROID_HOME" /usr/lib/android-sdk /opt/android-sdk /root/android-sdk; do
+            if [ -n "$d" ] && [ -d "$d" ]; then SDK="$d"; break; fi
+          done
+          JAVA_HOME_DIR=$(dirname "$(dirname "$(readlink -f "$(which java)")")")
+          echo "SDK=$SDK  JAVA=$JAVA_HOME_DIR"
+          if [ -z "$SDK" ]; then echo "ERROR: Android SDK not found in image"; exit 1; fi
+          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore /root/debug.keystore -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
+          for f in ~/.config/godot/editor_settings-4.tres ~/.config/godot/editor_settings-4.3.tres; do
+            printf '%s\n' '[gd_resource type="EditorSettings" format=3]' '' '[resource]' \
+              "export/android/java_sdk_path = \"$JAVA_HOME_DIR\"" \
+              "export/android/android_sdk_path = \"$SDK\"" \
+              'export/android/debug_keystore = "/root/debug.keystore"' \
+              'export/android/debug_keystore_user = "androiddebugkey"' \
+              'export/android/debug_keystore_pass = "android"' > "$f"
+          done
 
-          keytool -genkeypair \
-            -keystore /root/debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+      - name: Import project
+        working-directory: ${{ steps.loc.outputs.dir }}
+        run: godot --headless --verbose --import || true
 
-      - name: Configure Android SDK
-        run: |
-          cat > "$HOME/.config/godot/editor_settings-4.tres" <<'EOF'
-          [gd_resource type="EditorSettings" format=3]
-
-          [resource]
-          export/android/java_sdk_path = "/usr/lib/jvm/java-17-openjdk-amd64"
-          export/android/android_sdk_path = "/usr/lib/android-sdk"
-          export/android/debug_keystore = "/root/debug.keystore"
-          export/android/debug_keystore_user = "androiddebugkey"
-          export/android/debug_keystore_pass = "android"
-          EOF
-
-      - name: Check environment
-        run: |
-          godot --version
-          java -version
-          test -d "$HOME/.local/share/godot/export_templates/4.3.stable"
-          test -d /usr/lib/android-sdk
-
-      - name: Import complete project
-        working-directory: GodotRagdoll
-        run: |
-          godot --headless --editor --path . --import
-
-      - name: Build Android ARM64 APK
-        working-directory: GodotRagdoll
+      - name: Build Android APK
+        working-directory: ${{ steps.loc.outputs.dir }}
         run: |
           mkdir -p build/android
+          godot --headless --verbose --export-debug "Android" build/android/RagdollEngine.apk
+          ls -la build/android
+          test -s build/android/RagdollEngine.apk
 
-          godot --headless --path . \
-            --export-debug "Android" \
-            build/android/RagdollEngine.apk
-
-      - name: Verify APK
-        run: |
-          test -s GodotRagdoll/build/android/RagdollEngine.apk
-          ls -lh GodotRagdoll/build/android/RagdollEngine.apk
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: RagdollEngine-Android-ARM64
-          path: GodotRagdoll/build/android/RagdollEngine.apk
-          if-no-files-found: error
+          name: RagdollEngine-APK
+          path: ${{ steps.loc.outputs.dir }}/build/android
+
 
